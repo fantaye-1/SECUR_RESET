@@ -2,4 +2,7 @@
     <string name="app_name">SECUR_RESET</string>
     <string name="wiping">Wiping...</string>
     <string name="written">Calculating free space...</string>
+    <string name="confirm_wipe_title">Erase this device?</string>
+    <string name="confirm_wipe_message">This fills free storage with random data and then factory resets the phone. All apps, accounts and files will be permanently deleted. This cannot be undone.</string>
+    <string name="confirm_wipe_yes">Erase and reset</string>
 </resources>
