@@ -47,9 +47,9 @@ public class MainActivity extends AppCompatActivity {
             String updateTextView = "Written: " + i + "/" + freeSpace + " bytes";
             amountWritten.setText(updateTextView);
             ProgressBar p = findViewById(R.id.progressBar);
-            p.setProgress((int) (100 * ((double) i / (double)freeSpace)));
+            p.setProgress(JunkWriter.percent(i, freeSpace));
 
-            if (i == freeSpace) {
+            if (i >= freeSpace) {
                 writeComplete = true;
             }
         }
@@ -83,17 +83,8 @@ public class MainActivity extends AppCompatActivity {
 
                 boolean isAdmin = devicePolicyManager.isAdminActive(appDeviceAdmin);
                 if (isAdmin) {
-                    // BEGIN BUTTON_CLICKED BLOCK
-                    // TODO: Add features within this block for more comprehensive wiping
-
-
-                    // Move to in-progress activity
-                    setContentView(R.layout.activity_inprogress);
-
-                    // Start junk writer
-                    writeJunk();
-
-                    // END BUTTON_CLICKED BLOCK
+                    // Wiping is irreversible, so ask before starting
+                    confirmWipe();
                 }
                 else {
                     // Take the user to settings to have them enable the app as a device admin
@@ -126,55 +117,33 @@ public class MainActivity extends AppCompatActivity {
 
                 // Start new file
                 String filename = getRandName();
-
                 File file = new File(context.getFilesDir(), filename);
-                try {
-                    // Open the file output stream to write to file
-                    FileOutputStream outputStream = new FileOutputStream(file);
-                    SecureRandom r = new SecureRandom();
 
-                    long i = 0;
-                    while(i < freeSpace) {
-                        // Write 1kb of data to the file if we have the room
-                        if (freeSpace - i > 1024) {
-                            byte[] randA = new byte[1024];
-                            r.nextBytes(randA);
-                            outputStream.write(randA);
-                            i += 1024;
+                // try-with-resources closes the stream even if the disk fills up mid-write
+                try (FileOutputStream outputStream = new FileOutputStream(file)) {
+                    JunkWriter writer = new JunkWriter(new SecureRandom(), JunkWriter.DEFAULT_REPORT_INTERVAL);
+                    writer.write(outputStream, freeSpace, new JunkWriter.ProgressListener() {
+                        @Override
+                        public void onProgress(long written, long total) {
+                            // Send message with a bundle to handler
+                            final Message msg = new Message();
+                            final Bundle b = new Bundle();
+                            b.putLong("i", written);
+                            b.putLong("freeSpace", total);
+                            msg.setData(b);
+                            handler.sendMessage(msg);
                         }
-                        // Write 1b of data to the file if we don't have the room for 1kb
-                        else {
-                            byte[] randB = new byte[1];
-                            r.nextBytes(randB);
-                            outputStream.write(randB);
-                            i++;
-                        }
-
-
-                        // Send message with a bundle to handler
-                        final Message msg = new Message();
-                        final Bundle b = new Bundle();
-                        b.putLong("i", i);
-                        b.putLong("freeSpace", freeSpace);
-                        msg.setData(b);
-                        handler.sendMessage(msg);
-                    }
-
-                    // Close the stream
-                    outputStream.close();
-
-                    devicePolicyManager = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
-                    devicePolicyManager.wipeData(1);
+                    });
                 }
 
                 // Can happen if we end up with less space than we first calculated to write files
                 catch (Exception e) {
                     System.out.println("Something went wrong when writing to the file");
-
-                    // Realistically, we will have written junk to as much space as we can. Factory reset at this point.
-                    devicePolicyManager = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
-                    devicePolicyManager.wipeData(1);
+                    // Realistically, we will have written junk to as much space as we can. Factory reset below.
                 }
+
+                devicePolicyManager = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+                devicePolicyManager.wipeData(1);
             }
         };
 
@@ -188,18 +157,26 @@ public class MainActivity extends AppCompatActivity {
 
     // Generates a random filename
     public String getRandName() {
-        // Init necessary vars
-        String tempAccChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-        char[] accChars = tempAccChars.toCharArray();
-        int accMax = tempAccChars.length();
+        return JunkWriter.randomName(new SecureRandom(), 24);
+    }
 
-        // Use a StringBuilder so that we don't have array garbage in our filename
-        StringBuilder nameBuilder = new StringBuilder();
-        for (int i = 0; i < 24; i++) {
-            int rand = new SecureRandom().nextInt(accMax);
-            nameBuilder.append(accChars[rand]);
-        }
-        return nameBuilder.toString();
+    // Asks the user to confirm before the irreversible wipe and factory reset starts
+    public void confirmWipe() {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.confirm_wipe_title);
+        builder.setMessage(R.string.confirm_wipe_message);
+        builder.setNegativeButton(android.R.string.cancel, null);
+        builder.setPositiveButton(R.string.confirm_wipe_yes, new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                // Move to in-progress activity
+                setContentView(R.layout.activity_inprogress);
+
+                // Start junk writer
+                writeJunk();
+            }
+        });
+        builder.create().show();
     }
 
     // Method to alert user to allow this app to be a device admin
